@@ -1,40 +1,65 @@
-"""Fetch last-available NSE prices from Yahoo Finance's public chart endpoint.
+"""Build data/market.json for SignalGrid from Yahoo Finance (free, unofficial, may be delayed).
 
-Standard library only (no pip installs). Writes data/market.json for the web app.
-Unofficial, possibly delayed data - not an exchange-licensed live feed.
-If a symbol fails, its previous data is kept. If every symbol fails, the run fails
-and the existing market.json is left untouched.
+Standard library only - no pip installs. Reads the ticker list from tickers.json (the file you
+export from the web page's "Manage list > Export list"). Failures keep the previously saved
+data for that ticker; if every ticker fails the run fails and market.json is left untouched.
 """
 import json
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-# ---- EDIT HERE: symbol -> sector (NSE symbols; ".NS" is added automatically) ----
-STOCKS = {
-    "RELIANCE": "Energy", "TCS": "IT", "INFY": "IT",
-    "HDFCBANK": "Banking", "ICICIBANK": "Banking", "SBIN": "Banking",
-    "ITC": "FMCG", "HINDUNILVR": "FMCG", "BHARTIARTL": "Telecom",
-    "LT": "Infrastructure", "MARUTI": "Automotive", "TATAMOTORS": "Automotive",
-    "SUNPHARMA": "Pharma", "AXISBANK": "Banking", "WIPRO": "IT", "NTPC": "Energy",
-}
+TICKERS_FILE = "tickers.json"
 OUTPUT = os.path.join("data", "market.json")
 IST = timezone(timedelta(hours=5, minutes=30))
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; BharatPulseBot/1.0)",
-           "Accept": "application/json"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; SignalGridBot/1.0)", "Accept": "application/json"}
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?{}"
+SYMBOL_RE = re.compile(r"^[A-Z0-9&._-]{1,20}$")
+YAHOO_RE = re.compile(r"^[A-Z0-9&._^=-]{1,25}$")
+MAX_DAILY, MAX_INTRADAY = 3000, 3000
+DEFAULTS = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN", "ITC", "HINDUNILVR",
+            "BHARTIARTL", "LT", "MARUTI", "M&M", "SUNPHARMA", "AXISBANK", "WIPRO", "NTPC"]
+
+
+def load_tickers():
+    """Returns [(symbol, yahoo_symbol)] for enabled, valid tickers."""
+    items = [{"symbol": s} for s in DEFAULTS]
+    if os.path.exists(TICKERS_FILE):
+        with open(TICKERS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data = data.get("tickers", [])
+        if not isinstance(data, list):
+            raise SystemExit("tickers.json must be a JSON array")
+        items = data
+    out, seen = [], set()
+    for t in items:
+        if not isinstance(t, dict):
+            continue
+        sym = str(t.get("symbol", "")).strip().upper()
+        if not SYMBOL_RE.match(sym) or sym in seen or t.get("enabled") is False:
+            if sym and not SYMBOL_RE.match(sym):
+                print(f"SKIP invalid symbol {sym!r}")
+            continue
+        yahoo = str(t.get("yahoo") or "").strip().upper()
+        if yahoo and not YAHOO_RE.match(yahoo):
+            print(f"SKIP {sym}: invalid yahoo symbol {yahoo!r}")
+            continue
+        seen.add(sym)
+        out.append((sym, yahoo or sym + ".NS"))
+    return out
 
 
 def fetch_json(url, tries=3):
     last = None
     for attempt in range(tries):
         try:
-            req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=25) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=25) as r:
                 return json.loads(r.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             last = exc
@@ -43,7 +68,7 @@ def fetch_json(url, tries=3):
 
 
 def parse_chart(payload, intraday):
-    """Convert a Yahoo chart response into validated bars. Returns [] if unusable."""
+    """Yahoo chart response -> sorted, validated compact bars [date,o,h,l,c,v]."""
     try:
         result = payload["chart"]["result"][0]
         stamps = result.get("timestamp") or []
@@ -54,7 +79,7 @@ def parse_chart(payload, intraday):
     for i, ts in enumerate(stamps):
         try:
             o, h, l, c = (float(quote[k][i]) for k in ("open", "high", "low", "close"))
-            v = quote.get("volume", [0] * len(stamps))[i] or 0
+            v = (quote.get("volume") or [0] * len(stamps))[i] or 0
         except (TypeError, ValueError, IndexError, KeyError):
             continue  # Yahoo uses null for missing bars
         if not all(math.isfinite(x) for x in (o, h, l, c)) or min(o, h, l, c) <= 0:
@@ -63,18 +88,20 @@ def parse_chart(payload, intraday):
             continue
         t = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(IST)
         key = t.strftime("%Y-%m-%d %H:%M") if intraday else t.strftime("%Y-%m-%d")
-        bars[key] = {"date": key, "open": round(o, 4), "high": round(h, 4),
-                     "low": round(l, 4), "close": round(c, 4), "volume": int(v)}
+        bars[key] = [key, round(o, 4), round(h, 4), round(l, 4), round(c, 4), int(v)]
     return [bars[k] for k in sorted(bars)]
 
 
 def merge(old, new, limit):
-    merged = {b["date"]: b for b in (old or [])}
-    merged.update({b["date"]: b for b in new})
+    merged = {b[0]: b for b in (old or []) if isinstance(b, list) and len(b) >= 5}
+    merged.update({b[0]: b for b in new})
     return [merged[k] for k in sorted(merged)][-limit:]
 
 
 def main():
+    tickers = load_tickers()
+    if not tickers:
+        raise SystemExit("No enabled tickers in tickers.json")
     previous = {}
     if os.path.exists(OUTPUT):
         try:
@@ -82,49 +109,48 @@ def main():
                 previous = json.load(f).get("symbols", {})
         except (OSError, ValueError):
             previous = {}
-    symbols, ok = dict(previous), 0
-    now = int(time.time())
-    for name, sector in STOCKS.items():
-        entry = dict(previous.get(name) or {})
-        entry.update({"name": name, "sector": sector})
-        entry.setdefault("daily", [])
-        entry.setdefault("intraday", [])
-        yahoo = urllib.parse.quote(name + ".NS")
+    wanted = {s for s, _ in tickers}
+    symbols = {k: v for k, v in previous.items() if k in wanted}  # drop tickers you removed
+    ok, now = 0, int(time.time())
+    for sym, yahoo_sym in tickers:
+        yahoo = urllib.parse.quote(yahoo_sym, safe="")
+        entry = dict(symbols.get(sym) or {})
+        entry["daily"] = [b for b in entry.get("daily", []) if isinstance(b, list)]
+        entry["intraday"] = [b for b in entry.get("intraday", []) if isinstance(b, list)]
         try:
-            daily_q = urllib.parse.urlencode({"range": "10y", "interval": "1d"})
-            daily = parse_chart(fetch_json(URL.format(yahoo, daily_q)), False)
+            q = urllib.parse.urlencode({"range": "10y", "interval": "1d"})
+            daily = parse_chart(fetch_json(URL.format(yahoo, q)), False)
             if daily:
-                entry["daily"] = merge(entry["daily"], daily, 3500)
+                entry["daily"] = merge(entry["daily"], daily, MAX_DAILY)
                 ok += 1
             else:
-                print(f"WARN {name}: no daily bars, keeping previous")
-            # Yahoo limits 30m history to roughly the last 60 days
-            intra_q = urllib.parse.urlencode({"period1": now - 58 * 86400, "period2": now,
-                                              "interval": "30m"})
-            try:
-                intra = parse_chart(fetch_json(URL.format(yahoo, intra_q)), True)
+                print(f"WARN {sym}: no daily bars; keeping previous")
+            try:  # Yahoo only serves ~60 days of 30m history
+                q = urllib.parse.urlencode({"period1": now - 58 * 86400, "period2": now, "interval": "30m"})
+                intra = parse_chart(fetch_json(URL.format(yahoo, q)), True)
                 if intra:
-                    entry["intraday"] = merge(entry["intraday"], intra, 6000)
+                    entry["intraday"] = merge(entry["intraday"], intra, MAX_INTRADAY)
                 else:
-                    print(f"WARN {name}: no 30m bars, keeping previous")
+                    print(f"WARN {sym}: no 30m bars; keeping previous")
             except RuntimeError as exc:
-                print(f"WARN {name}: 30m failed: {exc}")
-            symbols[name] = entry
-            print(f"{name}: daily={len(entry['daily'])} intraday={len(entry['intraday'])}")
+                print(f"WARN {sym}: 30m failed: {exc}")
+            if entry["daily"] or entry["intraday"]:
+                symbols[sym] = entry
+            print(f"{sym} ({yahoo_sym}): daily={len(entry['daily'])} intraday={len(entry['intraday'])}")
         except RuntimeError as exc:
-            print(f"WARN {name}: {exc}; keeping previous")
+            print(f"WARN {sym}: {exc}; keeping previous")
         time.sleep(1.0)
     if ok == 0:
-        raise SystemExit("No symbol returned fresh daily data; market.json not changed.")
+        raise SystemExit("No ticker returned fresh daily data; market.json not changed.")
     out = {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "source": "Yahoo Finance public chart endpoint (unofficial, may be delayed)",
-           "timezone": "Asia/Kolkata", "symbols": symbols}
+           "timezone": "Asia/Kolkata", "format": "bars are [date, open, high, low, close, volume]", "symbols": symbols}
     os.makedirs("data", exist_ok=True)
     tmp = OUTPUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
     os.replace(tmp, OUTPUT)
-    print(f"Updated {ok}/{len(STOCKS)} symbols")
+    print(f"Updated {ok}/{len(tickers)} tickers; file size {os.path.getsize(OUTPUT)} bytes")
 
 
 if __name__ == "__main__":
