@@ -1,7 +1,9 @@
 name: Update market data
 
 on:
-  workflow_dispatch:
+  workflow_dispatch:            # Actions tab -> Run workflow
+  push:
+    paths: ["tickers.json"]     # refresh right after you upload a new ticker list
   schedule:
     # Every 30 minutes, Mon-Fri, 03:15-10:15 UTC (08:45-15:45 IST)
     - cron: "15,45 3-10 * * 1-5"
@@ -31,5 +33,6 @@ jobs:
           git add data/market.json
           if ! git diff --cached --quiet; then
             git commit -m "Update market data"
+            git pull --rebase --autostash || true
             git push
           fi
