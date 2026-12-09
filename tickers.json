@@ -1,0 +1,98 @@
+[
+  {
+    "symbol": "RELIANCE",
+    "name": "Reliance Industries",
+    "sector": "Energy",
+    "enabled": true
+  },
+  {
+    "symbol": "TCS",
+    "name": "Tata Consultancy Services",
+    "sector": "IT",
+    "enabled": true
+  },
+  {
+    "symbol": "INFY",
+    "name": "Infosys",
+    "sector": "IT",
+    "enabled": true
+  },
+  {
+    "symbol": "HDFCBANK",
+    "name": "HDFC Bank",
+    "sector": "Banking",
+    "enabled": true
+  },
+  {
+    "symbol": "ICICIBANK",
+    "name": "ICICI Bank",
+    "sector": "Banking",
+    "enabled": true
+  },
+  {
+    "symbol": "SBIN",
+    "name": "State Bank of India",
+    "sector": "Banking",
+    "enabled": true
+  },
+  {
+    "symbol": "ITC",
+    "name": "ITC",
+    "sector": "FMCG",
+    "enabled": true
+  },
+  {
+    "symbol": "HINDUNILVR",
+    "name": "Hindustan Unilever",
+    "sector": "FMCG",
+    "enabled": true
+  },
+  {
+    "symbol": "BHARTIARTL",
+    "name": "Bharti Airtel",
+    "sector": "Telecom",
+    "enabled": true
+  },
+  {
+    "symbol": "LT",
+    "name": "Larsen & Toubro",
+    "sector": "Infrastructure",
+    "enabled": true
+  },
+  {
+    "symbol": "MARUTI",
+    "name": "Maruti Suzuki",
+    "sector": "Automotive",
+    "enabled": true
+  },
+  {
+    "symbol": "M&M",
+    "name": "Mahindra & Mahindra",
+    "sector": "Automotive",
+    "enabled": true
+  },
+  {
+    "symbol": "SUNPHARMA",
+    "name": "Sun Pharma",
+    "sector": "Pharma",
+    "enabled": true
+  },
+  {
+    "symbol": "AXISBANK",
+    "name": "Axis Bank",
+    "sector": "Banking",
+    "enabled": true
+  },
+  {
+    "symbol": "WIPRO",
+    "name": "Wipro",
+    "sector": "IT",
+    "enabled": true
+  },
+  {
+    "symbol": "NTPC",
+    "name": "NTPC",
+    "sector": "Energy",
+    "enabled": true
+  }
+]
